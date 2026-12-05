@@ -1,0 +1,51 @@
+# Modular `StockFacet` Architecture Specification (Base B20 Tokenized Stocks)
+
+## 1. Overview & Design Goals
+
+This specification defines a modular **ERC-2535 Diamond Facet** (`StockFacet`) for `meTokens-core` on **Base** that integrates Coinbase's **B20 Tokenized Stocks** (ERC-8056 scaled-multiplier equities such as `GOOGLc`, `TSLAc`, `RKTc`, etc.) without altering the safety or global accessibility of stablecoin-backed ME tokens.
+
+### Core Principles
+1. **Stablecoins remain the bonding-curve floor:** `SingleAssetVault` + `FoundryFacet` continue backing ME tokens 1:1 with hub stablecoins (USDC, GHO, DAI, USDS). No double-volatility risk on the curve.
+2. **Storage-safe live upgrade:** `StockFacet` uses an isolated Diamond Storage slot (`keccak256("metokens.stock.storage.v1")`), completely separate from `AppStorage` at slot `0`.
+3. **Reg S compliance isolation:** B20 tokens enforce transfer-scoped compliance policies (non-US under Reg S). Fee routing in `LibFoundry` moves only the hub's stablecoin (`SingleAssetVault` → Diamond `pendingFees`) during `mint` / `mintWithPermit` / `burn`, so US fans never touch a B20 contract during bonding-curve trades.
+4. **B20 Multiplier-native accounting:** B20 tokens use **8 decimals** and an **ERC-8056 onchain `multiplier()`** (`WAD = 1e18`) that reflects **both** stock splits and reinvested dividends. `StockFacet` stores raw ERC-20 balances (immune to rebasing bugs) and tracks `principalScaledBalances` across multi-tranche purchases, reporting `multiplierDeltaRaw` (combined corporate-action delta—not pure cash dividend yield without a separate split factor).
+5. **DEX-agnostic, partial-fill-safe swap routing:** Swaps execute through allowlisted `IStockSwapAdapter` contracts (`UniswapV3StockSwapAdapter`) with endpoint validation, hop-by-hop multi-hop execution (reverting on partial intermediate hops), unspent input refunds, and exact-spend accounting.
+
+---
+
+## 2. Three-Phase Modularity
+
+| Phase | Mode (`StockStrategyMode`) | Status | Behavior |
+| :--- | :--- | :--- | :--- |
+| **Phase 1** | `RETIREMENT_VAULT` | **Implemented now** | Creator configures a weighted B20 stock basket (up to 5 stocks, sum = `10_000` bps), optional keeper opt-in + max slippage, and `feeToStockBps <= maxFeeToStockBps`. `LibFoundry` routes the approved slice of `mint` / `mintWithPermit` / `burn` fees into `pendingFees[meToken][hubAsset]`, which converts into B20 stocks held in the creator's vault. Creators can withdraw B20 shares or liquidate back to stablecoins at any time. |
+| **Phase 2** | `DIVIDEND_BUYBACK` | **Storage hooks ready** | `principalScaledBalances` tracks multiplier-adjusted principal across tranches. Harvesting pure dividend yield into `FoundryFacet.donate()` will require an explicit split-adjusted dividend factor/oracle so stock splits are never harvested as dividends. |
+| **Phase 3** | `HYBRID_INDEX` | **Storage fields reserved** | Reserves `targetStockBps` on `MeTokenStockConfig` for future hybrid-backed hubs/migrations. |
+
+---
+
+## 3. Diamond Storage Layout (`LibStockStorage.sol`)
+
+Storage slot: `keccak256("metokens.stock.storage.v1")`.
+
+- **`stockController`**: Governance address for B20 assets, stablecoins, swap adapters, keepers, pause, oracle staleness, and sequencer uptime feed.
+- **`paused`**: Global circuit breaker for funding/conversions/config (withdrawals and liquidations remain enabled).
+- **`maxFeeToStockBps`**: Governance cap on protocol fee diversion (defaults to `0`, settable **only** by `onlyFeesController`, dynamically clamped in `computeStockFeeSplit`).
+- **`maxOracleStaleness`** & **`sequencerUptimeFeed`** / **`sequencerGracePeriod`**: Chainlink staleness cap (default `1 hour`) and Base L2 Sequencer Uptime Feed (**mandatory** on Base Mainnet `8453` and Base Sepolia `84532`).
+- **`approvedStocks[address]`** → `StockAssetConfig` (`active`, `decimals`, `priceFeed`).
+- **`approvedStables[address]`** → `StableAssetConfig` (`active`, `decimals`, `priceFeed`).
+- **`approvedAdapters[address]`** & **`authorizedKeepers[address]`**.
+- **`meTokenConfigs[address]`** → `MeTokenStockConfig` (`enabled`, `allowKeeperExecution`, `mode`, `feeToStockBps`, `maxSlippageBps`, `targetStockBps`, `beneficiary`, `basketStocks`, `basketWeightsBps`).
+- **`pendingFees[meToken][asset]`**: Unconverted stablecoins queued for `meToken`.
+- **`stockBalances[meToken][stock]`**: Raw B20 ERC-20 balance held by the Diamond for `meToken`.
+- **`costBasisByAsset[meToken][stock][asset]`**: Cost of the open position in raw units of its recorded settlement asset. `costBasisAssets[meToken][stock]` records that asset until the position closes.
+- **`principalScaledBalances[meToken][stock]`**: Cumulative multiplier-scaled share units acquired at purchase multipliers.
+
+---
+
+## 4. Security & Edge-Case Invariants
+
+1. **Governance-gated fee diversion:** `maxFeeToStockBps` defaults to `0` and is controlled exclusively by `onlyFeesController`.
+2. **Keeper price & L2 sequencer protection:** Keeper conversions require creator opt-in (`allowKeeperExecution`), `maxSlippageBps <= 10%`, fresh Chainlink prices, `minStockOut >= oracleMinOut`, and a healthy Base L2 Sequencer Uptime Feed past its recovery grace period (mandatory on Base `8453` / `84532`).
+3. **Zero stranded funds on partial fills:** `UniswapV3StockSwapAdapter` refunds unspent hop-0 `tokenIn` to the Diamond and executes multi-hop paths hop-by-hop, reverting if any intermediate hop leaves unspent tokens. `StockFacet` accounts by `actualSpent` and re-credits unspent amounts.
+4. **Consistent cost-basis unit:** Purchases use the current hub asset. An open position keeps its original settlement asset across hub changes. If the new hub uses a different asset, the creator can withdraw or liquidate the existing position, then open a new position in the new asset. `StockPositionView` exposes the basis amount and its asset.
+5. **Non-custodial exit paths:** `withdrawStock`, `liquidateStock`, and `withdrawPendingStockFees` are never blocked by `paused`.

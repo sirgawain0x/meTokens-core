@@ -10,6 +10,7 @@ import {LibMeta} from "../libs/LibMeta.sol";
 import {LibHub, HubInfo} from "../libs/LibHub.sol";
 import {LibCurve} from "../libs/LibCurve.sol";
 import {LibWeightedAverage} from "../libs/LibWeightedAverage.sol";
+import {LibStockStorage} from "../libs/LibStockStorage.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
 library LibFoundry {
@@ -29,6 +30,13 @@ library LibFoundry {
         address recipient,
         uint256 meTokensBurned,
         uint256 assetsReturned
+    );
+
+    event StockVaultFunded(
+        address indexed meToken,
+        address indexed asset,
+        address indexed funder,
+        uint256 amount
     );
 
     // MINT FLOW CHART
@@ -396,8 +404,22 @@ library LibFoundry {
             // Use meToken address to get the asset address from the migration vault
             vault = IVault(meTokenInfo.migration);
             asset = s.hubs[meTokenInfo.targetHubId].asset;
+            vault.handleDeposit(sender, asset, assetsDeposited, amounts[1]);
+        } else {
+            uint256 stockFee = LibStockStorage.computeStockFeeSplit(
+                meToken,
+                amounts[1]
+            );
+            vault.handleDeposit(
+                sender,
+                asset,
+                assetsDeposited,
+                amounts[1] - stockFee
+            );
+            if (stockFee > 0) {
+                _routeFeeToStockVault(vault, meToken, asset, sender, stockFee);
+            }
         }
-        vault.handleDeposit(sender, asset, assetsDeposited, amounts[1]);
         LibMeToken.updateBalancePooled(true, meToken, amounts[2]);
 
         // Handling changes
@@ -417,6 +439,13 @@ library LibFoundry {
         return (asset, sender, amounts[0]);
     }
 
+    struct PermitSig {
+        uint256 deadline;
+        uint8 vSig;
+        bytes32 rSig;
+        bytes32 sSig;
+    }
+
     function _handleMintWithPermit(
         address meToken,
         uint256 assetsDeposited,
@@ -426,10 +455,7 @@ library LibFoundry {
         bytes32 sSig
     ) private returns (address asset, uint256[2] memory amounts) {
         AppStorage storage s = LibAppStorage.diamondStorage();
-        // 0-meTokensMinted 1-fee 2-assetsDepositedAfterFees
-
-        MeTokenInfo memory meTokenInfo = s.meTokens[meToken];
-        HubInfo memory hubInfo = s.hubs[meTokenInfo.hubId];
+        // 0-meTokensMinted 1-assetsDepositedAfterFees
 
         amounts[1] =
             assetsDeposited -
@@ -437,16 +463,12 @@ library LibFoundry {
 
         amounts[0] = calculateMeTokensMinted(meToken, amounts[1]); // meTokensMinted
 
+        PermitSig memory sig = PermitSig(deadline, vSig, rSig, sSig);
         asset = _handlingChangesWithPermit(
             amounts[1],
             meToken,
-            meTokenInfo,
-            hubInfo,
             assetsDeposited,
-            deadline,
-            vSig,
-            rSig,
-            sSig
+            sig
         );
         return (asset, amounts);
     }
@@ -454,18 +476,16 @@ library LibFoundry {
     function _handlingChangesWithPermit(
         uint256 assetsDepositedAfterFees,
         address meToken,
-        MeTokenInfo memory meTokenInfo,
-        HubInfo memory hubInfo,
         uint256 assetsDeposited,
-        uint256 deadline,
-        uint8 vSig,
-        bytes32 rSig,
-        bytes32 sSig
+        PermitSig memory sig
     ) private returns (address asset) {
         AppStorage storage s = LibAppStorage.diamondStorage();
+        MeTokenInfo memory meTokenInfo = s.meTokens[meToken];
+        HubInfo memory hubInfo = s.hubs[meTokenInfo.hubId];
         IVault vault = IVault(hubInfo.vault);
         asset = hubInfo.asset;
 
+        bool isMigrating;
         if (
             meTokenInfo.migration != address(0) &&
             block.timestamp > meTokenInfo.startTime &&
@@ -474,16 +494,16 @@ library LibFoundry {
             // Use meToken address to get the asset address from the migration vault
             vault = IVault(meTokenInfo.migration);
             asset = s.hubs[meTokenInfo.targetHubId].asset;
+            isMigrating = true;
         }
-        vault.handleDepositWithPermit(
-            LibMeta.msgSender(),
+        _depositWithPermitAndRoute(
+            vault,
+            meToken,
             asset,
             assetsDeposited,
             (assetsDeposited * s.mintFee) / s.PRECISION,
-            deadline,
-            vSig,
-            rSig,
-            sSig
+            isMigrating,
+            sig
         );
         LibMeToken.updateBalancePooled(true, meToken, assetsDepositedAfterFees);
 
@@ -540,12 +560,25 @@ library LibFoundry {
         } else {
             // meToken is *not* resubscribing
             asset = hubInfo.asset;
+            uint256 stockFee = LibStockStorage.computeStockFeeSplit(
+                meToken,
+                fee
+            );
             IVault(hubInfo.vault).handleWithdrawal(
                 recipient,
                 asset,
                 assetsReturned,
-                fee
+                fee - stockFee
             );
+            if (stockFee > 0) {
+                _routeFeeToStockVault(
+                    IVault(hubInfo.vault),
+                    meToken,
+                    asset,
+                    sender,
+                    stockFee
+                );
+            }
         }
 
         emit Burn(
@@ -556,5 +589,45 @@ library LibFoundry {
             meTokensBurned,
             assetsReturned
         );
+    }
+
+    function _depositWithPermitAndRoute(
+        IVault vault,
+        address meToken,
+        address asset,
+        uint256 assetsDeposited,
+        uint256 totalFee,
+        bool isMigrating,
+        PermitSig memory sig
+    ) private {
+        uint256 stockFee = isMigrating
+            ? 0
+            : LibStockStorage.computeStockFeeSplit(meToken, totalFee);
+        address sender = LibMeta.msgSender();
+        vault.handleDepositWithPermit(
+            sender,
+            asset,
+            assetsDeposited,
+            totalFee - stockFee,
+            sig.deadline,
+            sig.vSig,
+            sig.rSig,
+            sig.sSig
+        );
+        if (stockFee > 0) {
+            _routeFeeToStockVault(vault, meToken, asset, sender, stockFee);
+        }
+    }
+
+    function _routeFeeToStockVault(
+        IVault vault,
+        address meToken,
+        address asset,
+        address sender,
+        uint256 stockFee
+    ) private {
+        vault.handleWithdrawal(address(this), asset, stockFee, 0);
+        LibStockStorage.stockStorage().pendingFees[meToken][asset] += stockFee;
+        emit StockVaultFunded(meToken, asset, sender, stockFee);
     }
 }
