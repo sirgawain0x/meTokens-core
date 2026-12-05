@@ -145,6 +145,12 @@ interface IStockFacet {
     function setStockKeeper(address keeper, bool authorized) external;
 
     // --- Creator Strategy Configuration ---
+    /// @notice Configure the creator's stock strategy and target basket weights.
+    /// @dev `basketWeightsBps` are target allocation weights (1..5 distinct approved stocks,
+    ///      each > 0, summing to 10_000 bps) used by UIs and off-chain keeper rebalancers.
+    ///      Onchain conversion enforces basket membership (`basketWeightsBps[stockOut] > 0`),
+    ///      Chainlink oracle slippage floors, and Base L2 sequencer health, rather than
+    ///      per-trade weight caps.
     function configureStockStrategy(
         address meToken,
         StockStrategyMode mode,
