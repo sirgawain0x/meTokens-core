@@ -73,12 +73,42 @@ contract GenerateDiamondCutCalldataBase is UpgradeStockFacetBase {
         );
     }
 
-    function _hasCode(address account) internal view returns (bool) {
-        uint256 size;
+    function _codeHash(address account) internal view returns (bytes32 h) {
         assembly {
-            size := extcodesize(account)
+            h := extcodehash(account)
         }
-        return size > 0;
+    }
+
+    /// @notice Verifies that all 4 deployed addresses match the exact compiled runtime bytecode
+    ///         of the reviewed build (including the adapter's immutable BASE_SWAP_ROUTER02).
+    function _assertExactBytecodes(
+        address stockFacet,
+        address foundryFacet,
+        address swapAdapter,
+        address initContract
+    ) internal {
+        require(
+            _codeHash(stockFacet) == _codeHash(address(new StockFacet())),
+            "STOCK_FACET bytecode mismatch"
+        );
+        require(
+            _codeHash(foundryFacet) == _codeHash(address(new FoundryFacet())),
+            "FOUNDRY_FACET bytecode mismatch"
+        );
+        require(
+            _codeHash(swapAdapter) ==
+                _codeHash(address(new UniswapV3StockSwapAdapter(BASE_SWAP_ROUTER02))),
+            "SWAP_ADAPTER bytecode mismatch"
+        );
+        require(
+            address(UniswapV3StockSwapAdapter(swapAdapter).swapRouter()) ==
+                BASE_SWAP_ROUTER02,
+            "SWAP_ADAPTER router mismatch"
+        );
+        require(
+            _codeHash(initContract) == _codeHash(address(new StockFacetInit())),
+            "INIT_CONTRACT bytecode mismatch"
+        );
     }
 
     /// @notice Generates and fork-verifies exact governance `diamondCut` calldata (no broadcast).
@@ -99,10 +129,12 @@ contract GenerateDiamondCutCalldataBase is UpgradeStockFacetBase {
         require(cap <= 10_000, "maxFeeToStockBps > 100%");
         maxFeeToStockBps = uint16(cap);
 
-        require(_hasCode(stockFacet), "STOCK_FACET has no code");
-        require(_hasCode(foundryFacet), "FOUNDRY_FACET has no code");
-        require(_hasCode(swapAdapter), "SWAP_ADAPTER has no code");
-        require(_hasCode(initContract), "INIT_CONTRACT has no code");
+        _assertExactBytecodes(
+            stockFacet,
+            foundryFacet,
+            swapAdapter,
+            initContract
+        );
 
         assertPreCutBaseline();
 
@@ -177,6 +209,13 @@ contract GenerateDiamondCutCalldataBase is UpgradeStockFacetBase {
             swapAdapter: address(new UniswapV3StockSwapAdapter(BASE_SWAP_ROUTER02)),
             initContract: address(new StockFacetInit())
         });
+
+        _assertExactBytecodes(
+            deployed.stockFacet,
+            deployed.foundryFacet,
+            deployed.swapAdapter,
+            deployed.initContract
+        );
 
         (diamondCutCalldata, ) = encodeGovernanceCalldata(
             deployed.stockFacet,

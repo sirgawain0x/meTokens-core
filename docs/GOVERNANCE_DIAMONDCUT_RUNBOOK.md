@@ -15,6 +15,11 @@ This runbook documents the **2-step governance flow** to install `StockFacet` an
 | Coinbase B20 `GOOGLc` | `0xb2000000000000000000002D0BA3164cc74f58B7` |
 | Chainlink `GOOGLc / USD` Total-Return Feed | `0x5bF49E0ffA937CE2FfF033c739aD7C634c4D34F2` |
 
+## Signer Roles & Verification Notes
+- **`0x1Fde40a4046Eda0cA0539Dd6c77ABF8933B94260`** (`diamondController` & `feesController`): Retains upgrade (`diamondCut`) and fee-cap (`setMaxFeeToStockBps`) authority.
+- **`0xf46F1BA19A9280F752a451d0973b047D81c63D70`** (2-of-2 Treasury Safe, no enabled modules): Receives `stockController` authority atomically inside `StockFacetInit` for ongoing StockFacet administration (stock/stable/adapter/keeper registries, pause, sequencer feed). Note: fork tests impersonate the Safe to verify authorization; test a real 2-of-2 Safe signature flow on Base before raising `maxFeeToStockBps` above `0`.
+- **Bytecode verification:** Step 2 (`GenerateDiamondCutCalldataBase.runCalldata()`) verifies exact `extcodehash` parity for all 4 deployed contracts against the reviewed local build, including `UniswapV3StockSwapAdapter.swapRouter() == BASE_SWAP_ROUTER02`.
+
 ---
 
 ## Step 1: Deploy the 4 Stateless Contracts (No Diamond State Changes)
