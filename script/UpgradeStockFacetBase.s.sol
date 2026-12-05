@@ -25,6 +25,7 @@ interface VmScript {
 ///         the facet cut and initial Base configuration land atomically in a single tx.
 contract StockFacetInit {
     struct InitArgs {
+        address stockController;
         address sequencerUptimeFeed;
         uint256 sequencerGracePeriod;
         address stableAsset;
@@ -37,11 +38,13 @@ contract StockFacetInit {
     }
 
     function init(InitArgs calldata args) external {
+        require(args.stockController != address(0), "!stockController");
         require(args.maxFeeToStockBps <= LibStockStorage.BPS_DENOMINATOR, "maxFeeToStockBps > 100%");
         require(args.stableAsset != address(0) && args.stockAsset != address(0), "address(0)");
         require(args.swapAdapter != address(0), "address(0)");
 
         LibStockStorage.StockStorage storage ss = LibStockStorage.stockStorage();
+        ss.stockController = args.stockController;
         ss.sequencerUptimeFeed = args.sequencerUptimeFeed;
         ss.sequencerGracePeriod = args.sequencerGracePeriod;
         ss.approvedStables[args.stableAsset] = IStockFacet.StableAssetConfig({
@@ -75,6 +78,7 @@ contract UpgradeStockFacetBase {
     // Live Base Mainnet (chainId 8453) addresses
     address public constant DIAMOND = 0xba5502db2aC2cBff189965e991C07109B14eB3f5;
     address public constant DIAMOND_CONTROLLER = 0x1Fde40a4046Eda0cA0539Dd6c77ABF8933B94260;
+    address public constant TREASURY_SAFE = 0xf46F1BA19A9280F752a451d0973b047D81c63D70;
     address public constant LEGACY_FOUNDRY_FACET = 0xA360aeb1C0915E1ebb5F83c533d94ae2EB827Ea8;
     address public constant BASE_USDC = 0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913;
     address public constant BASE_SWAP_ROUTER02 = 0x2626664c2603336E57B271c5C0b26F421741e481;
@@ -224,6 +228,7 @@ contract UpgradeStockFacetBase {
         bytes memory initData = abi.encodeWithSelector(
             StockFacetInit.init.selector,
             StockFacetInit.InitArgs({
+                stockController: TREASURY_SAFE,
                 sequencerUptimeFeed: BASE_SEQUENCER_FEED,
                 sequencerGracePeriod: 1 hours,
                 stableAsset: BASE_USDC,
@@ -246,13 +251,14 @@ contract UpgradeStockFacetBase {
         assertPostCutState(deployed);
     }
 
-    /// @notice Configuration-only recovery path if facets are already installed on DIAMOND.
-    ///         Verifies the expected installed facet addresses via DiamondLoupe before applying config.
+    /// @notice Configuration-only recovery path for `stockController` (`TREASURY_SAFE`)
+    ///         if facets are already installed on DIAMOND. Verifies the expected installed
+    ///         facet addresses via DiamondLoupe before applying StockFacet settings.
+    ///         (`setMaxFeeToStockBps` is separately governed by `feesController`.)
     function configureExistingUpgrade(
         address expectedStockFacet,
         address expectedFoundryFacet,
-        address swapAdapter,
-        uint16 maxFeeToStockBps
+        address swapAdapter
     ) public {
         assertPostCutState(
             UpgradeArtifacts({
@@ -268,7 +274,6 @@ contract UpgradeStockFacetBase {
         stock.setStableAsset(BASE_USDC, true, 6, address(0));
         stock.setStockAsset(BASE_GOOGLC, true, 8, BASE_GOOGLC_FEED);
         stock.setSwapAdapter(swapAdapter, true);
-        stock.setMaxFeeToStockBps(maxFeeToStockBps);
     }
 
     /// @notice Entrypoint for `forge script` dry-run rehearsal (do NOT pass --broadcast until ready).

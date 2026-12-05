@@ -88,31 +88,36 @@ contract StockFacetBaseForkTest is UpgradeStockFacetBase {
             return;
         }
 
-        // 1. Rehearse the exact atomic deployment script with 0 bps production default,
-        //    then exercise the configuration-only recovery path to raise cap to 5000 bps for the smoke test.
+        // 1. Rehearse the exact atomic deployment script with 0 bps production default
+        //    and TREASURY_SAFE assigned as stockController, then verify recovery & keeper setup.
         vmFork.startPrank(DIAMOND_CONTROLLER);
         deployed = executeUpgrade(0);
+        require(
+            IStockFacet(DIAMOND).getStockController() == TREASURY_SAFE,
+            "stockController should be TREASURY_SAFE"
+        );
         require(
             IStockFacet(DIAMOND).getMaxFeeToStockBps() == 0,
             "default production cap should be 0"
         );
-        configureExistingUpgrade(
-            deployed.stockFacet,
-            deployed.foundryFacet,
-            deployed.swapAdapter,
-            5000
-        );
-        require(
-            IStockFacet(DIAMOND).getMaxFeeToStockBps() == 5000,
-            "recovery config did not update cap"
-        );
-        IStockFacet(DIAMOND).setStockKeeper(FORK_KEEPER, true);
+        // feesController (DIAMOND_CONTROLLER) raises cap to 5000 bps for the smoke test
+        IStockFacet(DIAMOND).setMaxFeeToStockBps(5000);
         if (IFeesFacet(DIAMOND).mintFee() == 0) {
             IFeesFacet(DIAMOND).setMintFee(2e16); // 2%
         }
         if (IFeesFacet(DIAMOND).burnBuyerFee() == 0) {
             IFeesFacet(DIAMOND).setBurnBuyerFee(2e16); // 2%
         }
+        vmFork.stopPrank();
+
+        // TREASURY_SAFE (stockController) exercises recovery config and authorizes keeper
+        vmFork.startPrank(TREASURY_SAFE);
+        configureExistingUpgrade(
+            deployed.stockFacet,
+            deployed.foundryFacet,
+            deployed.swapAdapter
+        );
+        IStockFacet(DIAMOND).setStockKeeper(FORK_KEEPER, true);
         vmFork.stopPrank();
 
         // 2. Configure CRTVAI Retirement Vault for 100% GOOGLc (with keeper + 5% slippage floor)

@@ -52,6 +52,7 @@ contract GenerateDiamondCutCalldataBase is UpgradeStockFacetBase {
         initData = abi.encodeWithSelector(
             StockFacetInit.init.selector,
             StockFacetInit.InitArgs({
+                stockController: TREASURY_SAFE,
                 sequencerUptimeFeed: BASE_SEQUENCER_FEED,
                 sequencerGracePeriod: 1 hours,
                 stableAsset: BASE_USDC,
@@ -131,6 +132,10 @@ contract GenerateDiamondCutCalldataBase is UpgradeStockFacetBase {
             })
         );
         require(
+            IStockFacet(DIAMOND).getStockController() == TREASURY_SAFE,
+            "post-cut stockController mismatch"
+        );
+        require(
             IStockFacet(DIAMOND).getMaxFeeToStockBps() == maxFeeToStockBps,
             "post-cut maxFeeToStockBps mismatch"
         );
@@ -190,6 +195,10 @@ contract GenerateDiamondCutCalldataBase is UpgradeStockFacetBase {
         }
 
         assertPostCutState(deployed);
+        require(
+            IStockFacet(DIAMOND).getStockController() == TREASURY_SAFE,
+            "post-cut stockController mismatch"
+        );
         require(
             IStockFacet(DIAMOND).getMaxFeeToStockBps() == maxFeeToStockBps,
             "post-cut maxFeeToStockBps mismatch"

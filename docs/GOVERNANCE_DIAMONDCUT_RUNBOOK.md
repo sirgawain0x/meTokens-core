@@ -6,7 +6,8 @@ This runbook documents the **2-step governance flow** to install `StockFacet` an
 | Role | Address |
 | :--- | :--- |
 | meTokens Diamond | `0xba5502db2aC2cBff189965e991C07109B14eB3f5` |
-| `diamondController` / `feesController` | `0x1Fde40a4046Eda0cA0539Dd6c77ABF8933B94260` |
+| `diamondController` / `feesController` (signs `diamondCut`) | `0x1Fde40a4046Eda0cA0539Dd6c77ABF8933B94260` |
+| `stockController` (Treasury Safe multisig — set atomically in `StockFacetInit`) | `0xf46F1BA19A9280F752a451d0973b047D81c63D70` |
 | Legacy `FoundryFacet` (pre-cut) | `0xA360aeb1C0915E1ebb5F83c533d94ae2EB827Ea8` |
 | Base `USDC` | `0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913` |
 | Base Uniswap V3 `SwapRouter02` | `0x2626664c2603336E57B271c5C0b26F421741e481` |
@@ -75,7 +76,8 @@ DIAMOND="0xba5502db2aC2cBff189965e991C07109B14eB3f5"
 # 1. Confirm 9 facets (StockFacet added, FoundryFacet replaced)
 cast call $DIAMOND "facets()((address,bytes4[])[])" --rpc-url $RPC
 
-# 2. Confirm 0 bps dark-install fee cap
+# 2. Confirm Treasury Safe is stockController & 0 bps dark-install fee cap
+cast call $DIAMOND "getStockController()(address)" --rpc-url $RPC
 cast call $DIAMOND "getMaxFeeToStockBps()(uint16)" --rpc-url $RPC
 
 # 3. Confirm Base Sequencer Uptime Feed & GOOGLc config
