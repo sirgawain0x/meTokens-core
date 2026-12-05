@@ -11,15 +11,23 @@ This specification defines a modular **ERC-2535 Diamond Facet** (`StockFacet`) f
 4. **B20 Multiplier-native accounting:** B20 tokens use **8 decimals** and an **ERC-8056 onchain `multiplier()`** (`WAD = 1e18`) that reflects **both** stock splits and reinvested dividends. `StockFacet` stores raw ERC-20 balances (immune to rebasing bugs) and tracks `principalScaledBalances` across multi-tranche purchases, reporting `multiplierDeltaRaw` (combined corporate-action delta—not pure cash dividend yield without a separate split factor).
 5. **DEX-agnostic, partial-fill-safe swap routing:** Swaps execute through allowlisted `IStockSwapAdapter` contracts (`UniswapV3StockSwapAdapter`) with endpoint validation, hop-by-hop multi-hop execution (reverting on partial intermediate hops), unspent input refunds, and exact-spend accounting.
 
+### Base Mainnet Deployment
+
+Phase 1 is live on the [Base Mainnet diamond](https://basescan.org/address/0xba5502db2aC2cBff189965e991C07109B14eB3f5). The [upgrade transaction](https://basescan.org/tx/0x01cb5cf2fd890047443f1a10069a6e84db45c39b8a2dc8341513b8358df7cf17) installed `StockFacet` and replaced `FoundryFacet` at block `66256702`.
+
+- The initial fee diversion cap was `0` bps. The live cap verified on December 4, 2026 was `2_500` bps (25% of eligible fees).
+- The [2-of-2 Treasury Safe](https://basescan.org/address/0xf46F1BA19A9280F752a451d0973b047D81c63D70) holds the `stockController` role.
+- The [diamond controller](https://basescan.org/address/0x1Fde40a4046Eda0cA0539Dd6c77ABF8933B94260) authorizes `diamondCut`.
+
 ---
 
 ## 2. Three-Phase Modularity
 
 | Phase | Mode (`StockStrategyMode`) | Status | Behavior |
 | :--- | :--- | :--- | :--- |
-| **Phase 1** | `RETIREMENT_VAULT` | **Implemented now** | Creator configures a weighted B20 stock basket (up to 5 stocks, each weight > 0, sum = `10_000` bps), optional keeper opt-in + max slippage, and `feeToStockBps <= maxFeeToStockBps`. `basketWeightsBps` serve as **target allocation weights** for UI/off-chain keeper rebalancing; onchain `executeStockConversion` enforces basket membership (`weight > 0`), Chainlink oracle slippage floors, and Base sequencer health. `LibFoundry` routes the approved slice of `mint` / `mintWithPermit` / `burn` fees into `pendingFees[meToken][hubAsset]`, which converts into B20 stocks held in the creator's vault. Creators can withdraw B20 shares or liquidate back to stablecoins at any time. |
-| **Phase 2** | `DIVIDEND_BUYBACK` | **Storage hooks ready** | `principalScaledBalances` tracks multiplier-adjusted principal across tranches. Harvesting pure dividend yield into `FoundryFacet.donate()` will require an explicit split-adjusted dividend factor/oracle so stock splits are never harvested as dividends. |
-| **Phase 3** | `HYBRID_INDEX` | **Storage fields reserved** | Reserves `targetStockBps` on `MeTokenStockConfig` for future hybrid-backed hubs/migrations. |
+| **Phase 1** | `RETIREMENT_VAULT` | **Live on Base** | Creator configures a weighted B20 stock basket (up to 5 stocks, each weight > 0, sum = `10_000` bps), optional keeper opt-in + max slippage, and `feeToStockBps <= maxFeeToStockBps`. `basketWeightsBps` serve as **target allocation weights** for UI/off-chain keeper rebalancing; onchain `executeStockConversion` enforces basket membership (`weight > 0`), Chainlink oracle slippage floors, and Base sequencer health. `LibFoundry` routes the approved slice of `mint` / `mintWithPermit` / `burn` fees into `pendingFees[meToken][hubAsset]`, which converts into B20 stocks held in the creator's vault. Creators can withdraw B20 shares or liquidate back to stablecoins at any time. |
+| **Phase 2** | `DIVIDEND_BUYBACK` | **Planned** | Verified dividend proceeds would be converted into the current hub stablecoin and added to locked backing through the donation path. The B20 multiplier combines splits and dividends, so harvesting requires verified corporate-action data and an explicit principal baseline for existing positions. |
+| **Phase 3** | `HYBRID_INDEX` | **Planned** | Uses `targetStockBps` in `MeTokenStockConfig` for a 2–5 stock allocation within the creator vault. Hubs keep stablecoin backing, and core mint and burn continue to use the hub stablecoin. |
 
 ---
 
