@@ -194,7 +194,11 @@ contract StockFacet is IStockFacet, Modifiers {
         address[] calldata basketStocks,
         uint16[] calldata basketWeightsBps
     ) external override onlyMeTokenOwner(meToken) whenStockNotPaused {
-        require(mode != StockStrategyMode.NONE, "invalid mode");
+        require(
+            mode != StockStrategyMode.NONE &&
+                mode != StockStrategyMode.HYBRID_INDEX,
+            "invalid mode"
+        );
         require(
             feeToStockBps <= LibStockStorage.stockStorage().maxFeeToStockBps,
             "feeToStockBps > max"
@@ -660,6 +664,9 @@ contract StockFacet is IStockFacet, Modifiers {
         ss.stockBalances[params.meToken][params.stockOut] =
             prevBal +
             stockReceived;
+        if (stockReceived > 0) {
+            LibStockStorage.trackStock(ss, params.meToken, params.stockOut);
+        }
         ss.principalScaledBalances[params.meToken][params.stockOut] +=
             (stockReceived * currentMult) /
             LibStockStorage.WAD;
@@ -716,6 +723,10 @@ contract StockFacet is IStockFacet, Modifiers {
         if (sender != owner) {
             require(ss.authorizedKeepers[sender], "!owner or keeper");
             require(cfg.allowKeeperExecution, "keeper execution disabled");
+            require(
+                cfg.mode != StockStrategyMode.HYBRID_INDEX,
+                "use StockIndexFacet"
+            );
             isKeeper = true;
         }
 
@@ -879,6 +890,7 @@ contract StockFacet is IStockFacet, Modifiers {
         if (rawAmount == currentBal) {
             delete ss.costBasisAssets[meToken][stock];
             delete ss.principalDividendScaledBalances[meToken][stock];
+            LibStockStorage.untrackStock(ss, meToken, stock);
         }
     }
 

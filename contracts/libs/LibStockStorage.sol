@@ -14,6 +14,11 @@ library LibStockStorage {
     uint256 internal constant BPS_DENOMINATOR = 10_000;
     uint256 internal constant MAX_SLIPPAGE_BPS = 1_000; // 10% hard cap
     uint256 internal constant MAX_BASKET_SIZE = 5;
+    uint256 internal constant MIN_INDEX_BASKET_SIZE = 2;
+    uint16 internal constant DEFAULT_INDEX_DRIFT_BPS = 500; // 5%
+    uint16 internal constant MIN_INDEX_DRIFT_BPS = 50; // 0.5%
+    uint16 internal constant MAX_INDEX_DRIFT_BPS = 5_000; // 50%
+    uint32 internal constant DEFAULT_REBALANCE_COOLDOWN = 1 hours;
     uint256 internal constant WAD = 1e18;
     uint256 internal constant DEFAULT_MAX_ORACLE_STALENESS = 1 hours;
     uint256 internal constant DEFAULT_SEQUENCER_GRACE_PERIOD = 1 hours;
@@ -61,6 +66,48 @@ library LibStockStorage {
         mapping(address => mapping(address => uint256)) principalDividendScaledBalances;
         /// @dev meToken => hubAsset => cumulative stablecoin donated to locked backing via Phase 2
         mapping(address => mapping(address => uint256)) cumulativeDividendDonations;
+        // --- Phase 3: Hybrid Index storage (APPEND-ONLY — never reorder above) ---
+        /// @dev meToken => minimum allocation drift (bps of total vault USD) required before keeper rebalance
+        mapping(address => uint16) indexDriftThresholdBps;
+        /// @dev meToken => minimum seconds between keeper rebalances
+        mapping(address => uint32) indexRebalanceCooldown;
+        /// @dev meToken => timestamp of last rebalance execution
+        mapping(address => uint64) lastIndexRebalanceAt;
+        /// @dev meToken => list of all stocks currently holding a non-zero balance (includes removed stocks)
+        mapping(address => address[]) trackedStocks;
+        /// @dev meToken => stock => whether stock is present in trackedStocks
+        mapping(address => mapping(address => bool)) isTrackedStock;
+        /// @dev meToken => whether legacy pre-Phase-3 holdings have been verified/synced
+        mapping(address => bool) trackedStocksSynced;
+    }
+
+    function trackStock(
+        StockStorage storage ss,
+        address meToken,
+        address stock
+    ) internal {
+        if (!ss.isTrackedStock[meToken][stock]) {
+            ss.isTrackedStock[meToken][stock] = true;
+            ss.trackedStocks[meToken].push(stock);
+        }
+    }
+
+    function untrackStock(
+        StockStorage storage ss,
+        address meToken,
+        address stock
+    ) internal {
+        if (!ss.isTrackedStock[meToken][stock]) return;
+        address[] storage list = ss.trackedStocks[meToken];
+        uint256 len = list.length;
+        for (uint256 i = 0; i < len; i++) {
+            if (list[i] == stock) {
+                list[i] = list[len - 1];
+                list.pop();
+                break;
+            }
+        }
+        ss.isTrackedStock[meToken][stock] = false;
     }
 
     function stockStorage() internal pure returns (StockStorage storage ss) {

@@ -116,6 +116,74 @@ library LibStockCommon {
         require(oracleMinOut > 0, "oracleMinOut == 0");
     }
 
+    function computeOracleMinStockOut(
+        address stableIn,
+        uint256 amountIn,
+        address stockOut,
+        uint16 maxSlippageBps
+    ) internal view returns (uint256 oracleMinOut) {
+        LibStockStorage.StockStorage storage ss = LibStockStorage
+            .stockStorage();
+        IStockFacet.StockAssetConfig memory stockCfg = ss.approvedStocks[
+            stockOut
+        ];
+        IStockFacet.StableAssetConfig memory stableCfg = ss.approvedStables[
+            stableIn
+        ];
+
+        require(stockCfg.active, "stock not approved for keeper");
+        require(stableCfg.active, "stable not approved for keeper");
+        require(stockCfg.priceFeed != address(0), "stock priceFeed not set");
+
+        uint256 stockPriceWad = readPriceWad(stockCfg.priceFeed);
+        uint256 stablePriceWad = stableCfg.priceFeed != address(0)
+            ? readPriceWad(stableCfg.priceFeed)
+            : LibStockStorage.WAD;
+
+        uint256 usdValueWad = (amountIn * stablePriceWad) /
+            (10**stableCfg.decimals);
+        uint256 expectedStockOut = (usdValueWad * (10**stockCfg.decimals)) /
+            stockPriceWad;
+
+        oracleMinOut =
+            (expectedStockOut *
+                (LibStockStorage.BPS_DENOMINATOR - maxSlippageBps)) /
+            LibStockStorage.BPS_DENOMINATOR;
+        require(oracleMinOut > 0, "oracleMinOut == 0");
+    }
+
+    function stableUsdValueWad(address stableAsset, uint256 amount)
+        internal
+        view
+        returns (uint256)
+    {
+        if (amount == 0) return 0;
+        LibStockStorage.StockStorage storage ss = LibStockStorage
+            .stockStorage();
+        IStockFacet.StableAssetConfig memory stableCfg = ss.approvedStables[
+            stableAsset
+        ];
+        require(stableCfg.active, "stable not approved");
+        uint256 stablePriceWad = stableCfg.priceFeed != address(0)
+            ? readPriceWad(stableCfg.priceFeed)
+            : LibStockStorage.WAD;
+        return (amount * stablePriceWad) / (10**stableCfg.decimals);
+    }
+
+    function stockUsdValueWad(address stock, uint256 rawAmount)
+        internal
+        view
+        returns (uint256)
+    {
+        if (rawAmount == 0) return 0;
+        LibStockStorage.StockStorage storage ss = LibStockStorage
+            .stockStorage();
+        IStockFacet.StockAssetConfig memory stockCfg = ss.approvedStocks[stock];
+        require(stockCfg.priceFeed != address(0), "stock priceFeed not set");
+        uint256 stockPriceWad = readPriceWad(stockCfg.priceFeed);
+        return (rawAmount * stockPriceWad) / (10**stockCfg.decimals);
+    }
+
     function swapViaAdapter(
         address tokenIn,
         address tokenOut,
