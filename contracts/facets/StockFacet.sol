@@ -7,6 +7,7 @@ import {Modifiers} from "../libs/LibAppStorage.sol";
 import {LibMeta} from "../libs/LibMeta.sol";
 import {LibStockStorage} from "../libs/LibStockStorage.sol";
 import {IStockFacet} from "../interfaces/IStockFacet.sol";
+import {IStockDividendFacet} from "../interfaces/IStockDividendFacet.sol";
 import {IB20Asset} from "../interfaces/IB20Asset.sol";
 import {IStockSwapAdapter} from "../interfaces/IStockSwapAdapter.sol";
 import {IAggregatorV3} from "../interfaces/IAggregatorV3.sol";
@@ -21,24 +22,37 @@ contract StockFacet is IStockFacet, Modifiers {
     using SafeERC20 for IERC20;
 
     modifier onlyStockController() {
-        LibStockStorage.StockStorage storage ss = LibStockStorage.stockStorage();
-        address controller = ss.stockController != address(0)
-            ? ss.stockController
-            : s.diamondController;
-        require(LibMeta.msgSender() == controller, "!stockController");
+        _checkStockController();
         _;
     }
 
     modifier onlyMeTokenOwner(address meToken) {
-        address owner = s.meTokens[meToken].owner;
-        require(owner != address(0), "!meToken");
-        require(LibMeta.msgSender() == owner, "!owner");
+        _checkMeTokenOwner(meToken);
         _;
     }
 
     modifier whenStockNotPaused() {
-        require(!LibStockStorage.stockStorage().paused, "stock paused");
+        _checkStockNotPaused();
         _;
+    }
+
+    function _checkStockController() private view {
+        LibStockStorage.StockStorage storage ss = LibStockStorage
+            .stockStorage();
+        address controller = ss.stockController != address(0)
+            ? ss.stockController
+            : s.diamondController;
+        require(LibMeta.msgSender() == controller, "!stockController");
+    }
+
+    function _checkMeTokenOwner(address meToken) private view {
+        address owner = s.meTokens[meToken].owner;
+        require(owner != address(0), "!meToken");
+        require(LibMeta.msgSender() == owner, "!owner");
+    }
+
+    function _checkStockNotPaused() private view {
+        require(!LibStockStorage.stockStorage().paused, "stock paused");
     }
 
     // =========================================================================
@@ -52,7 +66,8 @@ contract StockFacet is IStockFacet, Modifiers {
         onlyStockController
     {
         require(newController != address(0), "address(0)");
-        LibStockStorage.StockStorage storage ss = LibStockStorage.stockStorage();
+        LibStockStorage.StockStorage storage ss = LibStockStorage
+            .stockStorage();
         address prev = ss.stockController != address(0)
             ? ss.stockController
             : s.diamondController;
@@ -61,11 +76,7 @@ contract StockFacet is IStockFacet, Modifiers {
     }
 
     /// @inheritdoc IStockFacet
-    function setStockPaused(bool paused)
-        external
-        override
-        onlyStockController
-    {
+    function setStockPaused(bool paused) external override onlyStockController {
         LibStockStorage.stockStorage().paused = paused;
         emit StockPausedSet(paused);
     }
@@ -101,7 +112,8 @@ contract StockFacet is IStockFacet, Modifiers {
         override
         onlyStockController
     {
-        LibStockStorage.StockStorage storage ss = LibStockStorage.stockStorage();
+        LibStockStorage.StockStorage storage ss = LibStockStorage
+            .stockStorage();
         ss.sequencerUptimeFeed = feed;
         ss.sequencerGracePeriod = gracePeriod;
         emit SequencerUptimeFeedUpdated(feed, gracePeriod);
@@ -116,7 +128,9 @@ contract StockFacet is IStockFacet, Modifiers {
     ) external override onlyStockController {
         require(stock != address(0), "address(0)");
         require(decimals > 0 && decimals <= 18, "invalid decimals");
-        LibStockStorage.stockStorage().approvedStocks[stock] = StockAssetConfig({
+        LibStockStorage.stockStorage().approvedStocks[
+            stock
+        ] = StockAssetConfig({
             active: active,
             decimals: decimals,
             priceFeed: priceFeed
@@ -133,7 +147,9 @@ contract StockFacet is IStockFacet, Modifiers {
     ) external override onlyStockController {
         require(asset != address(0), "address(0)");
         require(decimals > 0 && decimals <= 18, "invalid decimals");
-        LibStockStorage.stockStorage().approvedStables[asset] = StableAssetConfig({
+        LibStockStorage.stockStorage().approvedStables[
+            asset
+        ] = StableAssetConfig({
             active: active,
             decimals: decimals,
             priceFeed: priceFeed
@@ -324,7 +340,8 @@ contract StockFacet is IStockFacet, Modifiers {
         require(params.minAssetOut > 0, "minAssetOut == 0");
         require(block.timestamp <= params.deadline, "deadline expired");
 
-        LibStockStorage.StockStorage storage ss = LibStockStorage.stockStorage();
+        LibStockStorage.StockStorage storage ss = LibStockStorage
+            .stockStorage();
         require(ss.approvedAdapters[params.adapter], "adapter not approved");
         require(
             params.stockAmountIn <=
@@ -345,7 +362,10 @@ contract StockFacet is IStockFacet, Modifiers {
             params.swapData
         );
 
-        require(actualSpent > 0 && actualSpent <= params.stockAmountIn, "invalid spend");
+        require(
+            actualSpent > 0 && actualSpent <= params.stockAmountIn,
+            "invalid spend"
+        );
         _debitStockBalance(params.meToken, params.stockIn, actualSpent);
 
         emit StockLiquidated(
@@ -366,7 +386,8 @@ contract StockFacet is IStockFacet, Modifiers {
         address recipient
     ) external override nonReentrant onlyMeTokenOwner(meToken) {
         require(amount > 0, "amount == 0");
-        LibStockStorage.StockStorage storage ss = LibStockStorage.stockStorage();
+        LibStockStorage.StockStorage storage ss = LibStockStorage
+            .stockStorage();
         uint256 available = ss.pendingFees[meToken][asset];
         require(amount <= available, "insufficient pending fees");
 
@@ -383,7 +404,8 @@ contract StockFacet is IStockFacet, Modifiers {
 
     /// @inheritdoc IStockFacet
     function getStockController() external view override returns (address) {
-        LibStockStorage.StockStorage storage ss = LibStockStorage.stockStorage();
+        LibStockStorage.StockStorage storage ss = LibStockStorage
+            .stockStorage();
         return
             ss.stockController != address(0)
                 ? ss.stockController
@@ -416,7 +438,8 @@ contract StockFacet is IStockFacet, Modifiers {
         override
         returns (address feed, uint256 gracePeriod)
     {
-        LibStockStorage.StockStorage storage ss = LibStockStorage.stockStorage();
+        LibStockStorage.StockStorage storage ss = LibStockStorage
+            .stockStorage();
         feed = ss.sequencerUptimeFeed;
         gracePeriod = ss.sequencerGracePeriod > 0
             ? ss.sequencerGracePeriod
@@ -512,7 +535,8 @@ contract StockFacet is IStockFacet, Modifiers {
         override
         returns (StockPositionView memory pos)
     {
-        LibStockStorage.StockStorage storage ss = LibStockStorage.stockStorage();
+        LibStockStorage.StockStorage storage ss = LibStockStorage
+            .stockStorage();
         uint256 rawBal = ss.stockBalances[meToken][stock];
         uint256 currentMult = _readMultiplier(stock);
         uint256 principalScaled = ss.principalScaledBalances[meToken][stock];
@@ -559,7 +583,8 @@ contract StockFacet is IStockFacet, Modifiers {
         }
         delete cfg.basketStocks;
 
-        LibStockStorage.StockStorage storage ss = LibStockStorage.stockStorage();
+        LibStockStorage.StockStorage storage ss = LibStockStorage
+            .stockStorage();
         uint256 totalWeight;
         for (uint256 i = 0; i < len; i++) {
             address stock = basketStocks[i];
@@ -599,14 +624,19 @@ contract StockFacet is IStockFacet, Modifiers {
             params.swapData
         );
 
-        require(actualSpent > 0 && actualSpent <= effectiveAmountIn, "invalid spend");
+        require(
+            actualSpent > 0 && actualSpent <= effectiveAmountIn,
+            "invalid spend"
+        );
 
-        LibStockStorage.StockStorage storage ss = LibStockStorage.stockStorage();
+        LibStockStorage.StockStorage storage ss = LibStockStorage
+            .stockStorage();
 
         // Refund any unspent input tokens from a partial fill back to pendingFees
         if (actualSpent < effectiveAmountIn) {
-            ss.pendingFees[params.meToken][params.assetIn] += (effectiveAmountIn -
-                actualSpent);
+            ss.pendingFees[params.meToken][
+                params.assetIn
+            ] += (effectiveAmountIn - actualSpent);
             if (isKeeper) {
                 uint256 actualOracleMin = _computeOracleMinOut(
                     params.assetIn,
@@ -614,21 +644,36 @@ contract StockFacet is IStockFacet, Modifiers {
                     params.stockOut,
                     ss.meTokenConfigs[params.meToken].maxSlippageBps
                 );
-                require(stockReceived >= actualOracleMin, "oracle slippage exceeded");
+                require(
+                    stockReceived >= actualOracleMin,
+                    "oracle slippage exceeded"
+                );
             }
         }
 
         uint256 currentMult = _readMultiplier(params.stockOut);
-        if (ss.stockBalances[params.meToken][params.stockOut] == 0) {
-            ss.costBasisAssets[params.meToken][params.stockOut] = params.assetIn;
+        uint256 prevBal = ss.stockBalances[params.meToken][params.stockOut];
+        if (prevBal == 0) {
+            ss.costBasisAssets[params.meToken][params.stockOut] = params
+                .assetIn;
         }
-        ss.stockBalances[params.meToken][params.stockOut] += stockReceived;
+        ss.stockBalances[params.meToken][params.stockOut] =
+            prevBal +
+            stockReceived;
         ss.principalScaledBalances[params.meToken][params.stockOut] +=
             (stockReceived * currentMult) /
             LibStockStorage.WAD;
         ss.costBasisByAsset[params.meToken][params.stockOut][
             params.assetIn
         ] += actualSpent;
+
+        _updateDividendBaselineOnPurchase(
+            params.meToken,
+            params.stockOut,
+            prevBal,
+            stockReceived,
+            currentMult
+        );
 
         emit StockConverted(
             params.meToken,
@@ -649,13 +694,20 @@ contract StockFacet is IStockFacet, Modifiers {
         require(owner != address(0), "!meToken");
         require(
             params.assetIn != address(0) &&
-                params.assetIn == s.hubs[s.meTokens[params.meToken].hubId].asset,
+                params.assetIn ==
+                s.hubs[s.meTokens[params.meToken].hubId].asset,
             "!hubAsset"
         );
 
-        LibStockStorage.StockStorage storage ss = LibStockStorage.stockStorage();
-        address basisAsset = ss.costBasisAssets[params.meToken][params.stockOut];
-        require(basisAsset == address(0) || params.assetIn == basisAsset, "!costBasisAsset");
+        LibStockStorage.StockStorage storage ss = LibStockStorage
+            .stockStorage();
+        address basisAsset = ss.costBasisAssets[params.meToken][
+            params.stockOut
+        ];
+        require(
+            basisAsset == address(0) || params.assetIn == basisAsset,
+            "!costBasisAsset"
+        );
         address sender = LibMeta.msgSender();
         LibStockStorage.MeTokenStockConfig storage cfg = ss.meTokenConfigs[
             params.meToken
@@ -709,7 +761,8 @@ contract StockFacet is IStockFacet, Modifiers {
         address stockOut,
         uint16 maxSlippageBps
     ) private view returns (uint256 oracleMinOut) {
-        LibStockStorage.StockStorage storage ss = LibStockStorage.stockStorage();
+        LibStockStorage.StockStorage storage ss = LibStockStorage
+            .stockStorage();
         StockAssetConfig memory stockCfg = ss.approvedStocks[stockOut];
         StableAssetConfig memory stableCfg = ss.approvedStables[assetIn];
 
@@ -734,7 +787,8 @@ contract StockFacet is IStockFacet, Modifiers {
     }
 
     function _readPriceWad(address feed) private view returns (uint256) {
-        LibStockStorage.StockStorage storage ss = LibStockStorage.stockStorage();
+        LibStockStorage.StockStorage storage ss = LibStockStorage
+            .stockStorage();
         _checkSequencerUptime(ss);
 
         uint256 maxStaleness = ss.maxOracleStaleness;
@@ -796,7 +850,8 @@ contract StockFacet is IStockFacet, Modifiers {
         address stock,
         uint256 rawAmount
     ) private {
-        LibStockStorage.StockStorage storage ss = LibStockStorage.stockStorage();
+        LibStockStorage.StockStorage storage ss = LibStockStorage
+            .stockStorage();
         uint256 currentBal = ss.stockBalances[meToken][stock];
         require(rawAmount <= currentBal, "insufficient stock balance");
 
@@ -811,9 +866,48 @@ contract StockFacet is IStockFacet, Modifiers {
             prevPrincipal -
             ((prevPrincipal * rawAmount) / currentBal);
 
+        uint256 prevDivPrincipal = ss.principalDividendScaledBalances[meToken][
+            stock
+        ];
+        if (prevDivPrincipal > 0) {
+            ss.principalDividendScaledBalances[meToken][stock] =
+                prevDivPrincipal -
+                ((prevDivPrincipal * rawAmount) / currentBal);
+        }
+
         ss.stockBalances[meToken][stock] = currentBal - rawAmount;
         if (rawAmount == currentBal) {
             delete ss.costBasisAssets[meToken][stock];
+            delete ss.principalDividendScaledBalances[meToken][stock];
+        }
+    }
+
+    function _updateDividendBaselineOnPurchase(
+        address meToken,
+        address stockOut,
+        uint256 prevBal,
+        uint256 stockReceived,
+        uint256 currentMult
+    ) private {
+        LibStockStorage.StockStorage storage ss = LibStockStorage
+            .stockStorage();
+        IStockDividendFacet.StockCorporateAction memory ca = ss
+            .stockCorporateActions[stockOut];
+        uint256 prevDivPrincipal = ss.principalDividendScaledBalances[meToken][
+            stockOut
+        ];
+        if (
+            ca.splitFactorWad > 0 &&
+            currentMult <= ca.maxVerifiedMultiplier &&
+            (prevBal == 0 || prevDivPrincipal > 0)
+        ) {
+            uint256 dividendMult = (currentMult * LibStockStorage.WAD) /
+                ca.splitFactorWad;
+            ss.principalDividendScaledBalances[meToken][stockOut] =
+                prevDivPrincipal +
+                ((stockReceived * dividendMult) / LibStockStorage.WAD);
+        } else if (prevBal > 0 && prevDivPrincipal > 0) {
+            ss.principalDividendScaledBalances[meToken][stockOut] = 0;
         }
     }
 
@@ -873,7 +967,8 @@ contract StockFacet is IStockFacet, Modifiers {
             .stockStorage()
             .meTokenConfigs[meToken]
             .beneficiary;
-        return beneficiary != address(0) ? beneficiary : s.meTokens[meToken].owner;
+        return
+            beneficiary != address(0) ? beneficiary : s.meTokens[meToken].owner;
     }
 
     function _readMultiplier(address stock) private view returns (uint256) {

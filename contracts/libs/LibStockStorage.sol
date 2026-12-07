@@ -2,6 +2,7 @@
 pragma solidity 0.8.9;
 
 import {IStockFacet} from "../interfaces/IStockFacet.sol";
+import {IStockDividendFacet} from "../interfaces/IStockDividendFacet.sol";
 
 /// @title Isolated Diamond Storage for StockFacet
 /// @notice Uses a dedicated storage slot separate from AppStorage (slot 0) so
@@ -51,6 +52,15 @@ library LibStockStorage {
         mapping(address => mapping(address => uint256)) principalScaledBalances;
         /// @dev Settlement asset of each open position, preserved across hub changes.
         mapping(address => mapping(address => address)) costBasisAssets;
+        // --- Phase 2: Dividend Buyback storage (APPEND-ONLY — never reorder above) ---
+        /// @dev Addresses authorized by stockController to attest stock corporate actions (splits)
+        mapping(address => bool) authorizedAttestors;
+        /// @dev b20Stock => verified corporate-action state (splitFactorWad + multiplier ceiling)
+        mapping(address => IStockDividendFacet.StockCorporateAction) stockCorporateActions;
+        /// @dev meToken => b20Stock => split-adjusted principal scaled balance for dividend harvesting
+        mapping(address => mapping(address => uint256)) principalDividendScaledBalances;
+        /// @dev meToken => hubAsset => cumulative stablecoin donated to locked backing via Phase 2
+        mapping(address => mapping(address => uint256)) cumulativeDividendDonations;
     }
 
     function stockStorage() internal pure returns (StockStorage storage ss) {
